@@ -8,38 +8,7 @@ Three identifiers explain how the pieces fit together. A **thread ID** follows a
 
 The agent is a compiled `StateGraph(ChatState)`. Its state is a list of LangChain messages managed by the `add_messages` reducer. The graph has two nodes. `chat_node` prepares the conversation, invokes Groq’s `openai/gpt-oss-120b` with the tool definitions, and validates its response. `tools` is a LangGraph `ToolNode` that executes the calls the model requested. [Graph implementation](langgraph_backend.py) · [Tool definitions](chatbot_tools.py)
 
-```mermaid
-sequenceDiagram
-    actor User
-    participant UI as Streamlit
-    participant Store as ConversationStore
-    participant Graph as LangGraph
-    participant DB as SQLite checkpointer
-    participant Model as ChatGroq
-    participant Tools as ToolNode
-
-    User->>UI: Send a message in the active thread
-    UI->>Store: query(thread_id, content)
-    Store->>Graph: update_state with HumanMessage at START
-    Graph->>DB: Save input checkpoint
-    Store->>Graph: stream(None) for this thread
-    Graph->>DB: Restore messages and pending work
-    loop Each visit to chat_node
-        Graph->>Model: System prompt, thread history, and bound tools
-        Model-->>Graph: AIMessage
-        alt tools_condition finds tool calls
-            Graph->>Tools: Execute requested calls
-            Tools-->>Graph: ToolMessage results
-            Graph->>DB: Checkpoint progress through the tool loop
-            Note over Graph,Model: Return to chat_node with the results
-        else Model returns a final answer
-            Graph-->>Store: Stream assistant text
-            Store-->>UI: Yield text for display
-            Graph->>DB: Persist completed graph state
-            Note over Graph: Route to END
-        end
-    end
-```
+![LangGraph sequence showing message checkpoints, model calls, tool execution, and reply streaming](assets/langgraph-agent.png)
 
 For example, ask **“Use the calculator to multiply 25 by 18.”** On the calculator path, the first model call selects `calculator` with `operation="mul"`. The tool computes `450`, and the model receives that result on its next call to compose the reply. The checkpoint retains both the call and its result. The chat history displays the question and final answer. The graph’s recursion limit is 16 steps.
 
@@ -53,35 +22,7 @@ For example, ask **“Use the calculator to multiply 25 by 18.”** On the calcu
 
 With tracing enabled, `ConversationStore.query()` opens one root run named **`chat_query`** per submission or retry. Its input is the current question. On success, its output is the final assistant message read back from SQLite. Nested runs expose the history passed to the model, the tools it selected, and the time spent generating and saving the response. [Query lifecycle](conversation_store.py) · [Trace scoping](query_observability.py) · [Checkpoint instrumentation](traced_checkpointer.py)
 
-```mermaid
-sequenceDiagram
-    participant Store as ConversationStore
-    participant Graph as LangGraph and ChatGroq
-    participant Tool as Selected tool
-    participant Saver as TracedSqliteSaver
-    participant LS as LangSmith
-
-    Store->>LS: Open chat_query with question and thread_id
-    opt New submission
-        Store->>LS: submit_message and save_user_message
-        Saver->>LS: sqlite_checkpoint_write
-    end
-    Store->>LS: generate_response and stream_response
-    Saver->>LS: sqlite_checkpoint_read
-    Graph->>LS: run_chat_graph / chat_node
-    Graph->>LS: prepare_conversation / invoke_chat_model / ChatGroq
-    opt Model requests a tool
-        Graph->>Tool: Execute tool under tools node
-        Tool->>LS: Named tool run with inputs and result
-        Graph->>LS: Next chat_node and model invocation
-    end
-    Saver->>LS: Checkpoint writes linked to the active trace
-    alt Answer completed
-        Store->>LS: Close chat_query with saved assistant message
-    else Execution raises an error
-        Store->>LS: Record error on the failed run and query
-    end
-```
+![LangSmith sequence showing the query root, model and tool spans, checkpoint operations, and outcomes](assets/langsmith-tracing.png)
 
 The arrows to LangSmith represent recorded spans. To investigate a slow answer, open its `chat_query` in **Traces**, expand `run_chat_graph`, and compare the durations of `ChatGroq`, any named tool run, and `sqlite_checkpoint_write`. Inspect a tool’s output for structured errors such as a quote-provider quota limit. Those errors can still lead to a successful final reply explaining the limitation. In **Threads**, `metadata.thread_id` groups attempts from the same conversation.
 
