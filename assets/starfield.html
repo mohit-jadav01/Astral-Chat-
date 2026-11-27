@@ -1,0 +1,74 @@
+<script>
+(() => {
+  // Keep one canvas and animation across Streamlit reruns.
+  if (window.__astralCleanup) window.__astralCleanup();
+  const canvas = document.createElement("canvas");
+  canvas.id = "astral-background";
+  canvas.setAttribute("aria-hidden", "true");
+  const host = document.querySelector(".stApp");
+  if (!host) return;
+  host.prepend(canvas);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) { canvas.remove(); return; }
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let width = 0, height = 0, stars = [], frame = 0, time = 0, last = 0;
+  // Adapted from the supplied Starfield: orbital rotation and sine waves.
+  // A real central void, clamped alpha, reduced motion, and bounded resolution.
+  function resize() {
+    width = innerWidth; height = innerHeight;
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const radius = Math.min(width * .47, height * .5, 480);
+    stars = Array.from({length: width < 640 ? 2500 : 6500}, () => ({
+      orbital: 80 + Math.random() * radius,
+      angle: Math.random() * Math.PI * 2,
+      speed: .015 + Math.random() * .035,
+      wave: Math.random() * 2,
+      alpha: .12 + Math.random() * .65,
+      size: Math.random() < .98 ? .7 : 1.4
+    }));
+    draw();
+  }
+  function draw() {
+    ctx.clearRect(0, 0, width, height);
+    const cx = width / 2, cy = height * .46;
+    const glow = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(width, height) * .58);
+    glow.addColorStop(0, "rgba(60,33,88,.05)");
+    glow.addColorStop(.43, "rgba(87,52,113,.2)");
+    glow.addColorStop(1, "rgba(8,9,14,0)");
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, width, height);
+    for (const star of stars) {
+      const angle = star.angle + time * star.speed;
+      const wave = Math.sin(time * star.wave + star.angle) * 15;
+      const x = cx + Math.cos(angle) * (star.orbital + wave);
+      const y = cy + Math.sin(angle) * (star.orbital + wave) * .8;
+      ctx.fillStyle = `rgba(187,154,230,${star.alpha})`;
+      ctx.fillRect(x, y, star.size, star.size);
+    }
+  }
+  function animate(now) {
+    if (!document.hidden && now - last >= 32) {
+      time += Math.min((now - last) / 1000, .06);
+      last = now;
+      draw();
+    }
+    frame = requestAnimationFrame(animate);
+  }
+  function motionChanged() {
+    cancelAnimationFrame(frame);
+    draw();
+    if (!motion.matches) { last = performance.now(); frame = requestAnimationFrame(animate); }
+  }
+  resize(); motionChanged();
+  addEventListener("resize", resize);
+  motion.addEventListener("change", motionChanged);
+  window.__astralCleanup = () => {
+    cancelAnimationFrame(frame);
+    removeEventListener("resize", resize);
+    motion.removeEventListener("change", motionChanged);
+    canvas.remove();
+  };
+})();
+</script>

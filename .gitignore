@@ -1,0 +1,17 @@
+# Local credentials
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Conversation checkpoints, database backups, and LangSmith reports
+data/
+*.sqlite3
+*.sqlite3-*
